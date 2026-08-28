@@ -1,0 +1,28 @@
+{
+  "name": "real-time-collaborative-document-editor",
+  "version": "1.0.0",
+  "description": "Real-Time Collaborative Document Editor built with MERN stack, Socket.IO, OT engine & Quill.js",
+  "main": "server/server.js",
+  "scripts": {
+    "install-all": "npm install && npm install --prefix server && npm install --prefix client",
+    "build": "npm install --prefix server && npm install --prefix client && npm run build --prefix client",
+    "build:client": "npm run build --prefix client",
+    "start": "node server/server.js",
+    "server": "npm start --prefix server",
+    "client": "npm run dev --prefix client",
+    "dev": "concurrently \"npm run server\" \"npm run client\""
+  },
+  "keywords": [
+    "real-time",
+    "collaborative-editor",
+    "socket.io",
+    "quill",
+    "operational-transformation",
+    "mern"
+  ],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}
