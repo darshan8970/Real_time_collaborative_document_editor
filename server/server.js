@@ -43,8 +43,17 @@ app.get('/api/health', (req, res) => {
 });
 
 // Serve Client Static Build Assets in Production
-const clientDistPath = path.join(__dirname, '../client/dist');
-if (fs.existsSync(clientDistPath)) {
+const possibleDistPaths = [
+  path.join(__dirname, '../client/dist'),
+  path.join(process.cwd(), 'client/dist'),
+  path.join(__dirname, 'client/dist'),
+  path.join(process.cwd(), '../client/dist'),
+];
+
+let clientDistPath = possibleDistPaths.find((p) => fs.existsSync(path.join(p, 'index.html')));
+
+if (clientDistPath) {
+  console.log(`Serving static client assets from: ${clientDistPath}`);
   app.use(express.static(clientDistPath));
 
   // SPA fallback: Return index.html for all frontend routes not matching /api
@@ -53,6 +62,22 @@ if (fs.existsSync(clientDistPath)) {
       return next();
     }
     res.sendFile(path.join(clientDistPath, 'index.html'));
+  });
+} else {
+  console.log('No client/dist directory found. Operating in API/WebSocket backend-only mode.');
+  app.get('/', (req, res) => {
+    res.send(`
+      <div style="font-family: system-ui, sans-serif; text-align: center; padding: 40px; line-height: 1.6;">
+        <h1 style="color: #2563eb;">🚀 Collaborative Editor Server is Running!</h1>
+        <p>WebSocket & REST API are operational.</p>
+        <p><a href="/api/health" style="color: #059669; font-weight: bold;">Check /api/health Status</a></p>
+        <hr style="max-width: 400px; margin: 20px auto; border: 0; border-top: 1px solid #e5e7eb;" />
+        <p style="font-size: 14px; color: #6b7280;">
+          If you are deploying frontend on <b>Vercel</b>, use this URL as your <code>VITE_SERVER_URL</code>.<br/>
+          If you want fullstack on <b>Render</b>, ensure your Build Command is <code>npm run build</code> with empty Root Directory.
+        </p>
+      </div>
+    `);
   });
 }
 
