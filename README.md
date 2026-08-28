@@ -10,6 +10,10 @@
 **Ghousia College of Engineering, Ramanagaram**  
 *Department of Computer Science & Engineering • Project Phase-I (BCG685)*
 
+<br />
+
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Visit_Website-2563eb?style=for-the-badge&logo=render&logoColor=white)](https://real-time-collaborative-document-editor.onrender.com)
+
 </div>
 
 ---
