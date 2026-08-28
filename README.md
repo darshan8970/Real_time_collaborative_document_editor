@@ -1,173 +1,253 @@
 # Real-Time Collaborative Document Editor
 
-**Ghousia College of Engineering, Ramanagar**  
+<div align="center">
+
+![MERN Stack](https://img.shields.io/badge/Stack-MERN-green.svg)
+![React](https://img.shields.io/badge/Frontend-React%2018%20(Vite)-blue.svg)
+![Socket.IO](https://img.shields.io/badge/RealTime-Socket.IO%20v4-black.svg)
+![Operational Transformation](https://img.shields.io/badge/Concurrency-OT%20Engine-orange.svg)
+![MongoDB](https://img.shields.io/badge/Database-MongoDB%20%2F%20Atlas-brightgreen.svg)
+![License](https://img.shields.io/badge/License-ISC-purple.svg)
+
+**Ghousia College of Engineering, Ramanagaram**  
 **Department of Computer Science & Engineering**  
-**Project Phase-I | BCG685 | Academic Year 2025–26**
+*Project Phase-I | BCG685 | Academic Year 2025–26*
 
-A modern, full-stack, browser-based **Real-Time Collaborative Document Editor** built on the MERN stack (MongoDB, Express.js, React.js, Node.js), Socket.IO, Quill.js rich text editor, Operational Transformation (OT) engine, and live presence tracking.
-
----
-
-## Key Features
-
-1. **Multi-User Real-Time Collaboration**: Concurrent document editing powered by bi-directional WebSocket communication (`Socket.IO`).
-2. **Operational Transformation (OT) Engine**: Server-side Delta transformation resolving concurrent edit conflicts and guaranteeing document convergence.
-3. **Live Presence & Colored Multi-User Cursors**: Visualizes collaborator carets and text selections with custom colored flags in real-time (`quill-cursors`).
-4. **JWT Stateless Authentication**: User registration, login, and token-based route protection.
-5. **Persistent Auto-Save & Revision Timeline**: Periodically saves document deltas to MongoDB and logs revision history for snapshot auditing.
-6. **Rich-Text Formatting**: Full toolbar with Headings, Bold, Italic, Underline, Strikethrough, Text Colors, Lists, Blockquotes, Code Blocks, Alignments, and Links.
-7. **Document Workspace Dashboard**: Document management, search filtering, shareable room links, and document deletion.
-8. **Export Capabilities**: Export documents instantly to Plain Text (`.txt`) and HTML (`.html`).
+</div>
 
 ---
 
-## System Architecture
+## 📌 Overview
+
+The **Real-Time Collaborative Document Editor** is a modern, high-concurrency, full-stack collaborative editing platform built on the **MERN** stack (MongoDB, Express.js, React.js, Node.js), **Socket.IO**, and **Quill.js**.
+
+It enables multiple distributed users to simultaneously edit rich-text documents with **zero data conflicts**, powered by a custom **Operational Transformation (OT) Engine**, live multi-user cursor flags, and automatic snapshot persistence.
+
+---
+
+## ✨ Key Features
+
+- **⚡ Multi-User Real-Time Synchronization**: Bi-directional WebSocket communication via Socket.IO for sub-millisecond document synchronization.
+- **🧠 Server-Side Operational Transformation (OT)**: Resolves concurrent edit conflicts and guarantees eventual document consistency across all active clients.
+- **👥 Multi-User Presence & Live Colored Cursors**: Visualizes collaborator carets and text selections with distinct user name tags and avatar colors (`quill-cursors`).
+- **🔒 JWT Authentication**: Secure, stateless user registration and login with bcrypt password hashing and token-based API authentication.
+- **🕒 Revision Timeline & Snapshot Auditing**: Auto-saves document snapshots and provides an interactive modal to inspect previous document versions.
+- **📝 Rich-Text Formatting Engine**: Full-featured Quill toolbar with headers, bold, italics, underline, strike, text colors, lists, code blocks, blockquotes, and link insertion.
+- **📁 Document Dashboard & Management**: Searchable workspace to create, view, rename, share, and delete collaborative documents.
+- **📤 Instant Export**: Export documents on demand as formatted **HTML** or **Plain Text (.txt)**.
+- **🛡️ In-Memory Fallback & Atlas Support**: Seamless zero-configuration startup with local memory fallback, with full production support for MongoDB Atlas.
+
+---
+
+## 🏗️ System Architecture
 
 ```
-┌────────────────────────────────────────────────────────────────────────┐
-│                              CLIENT LAYER                              │
-│  React.js (Vite) + Quill.js + quill-cursors + Socket.IO Client + Tailwind │
-└───────────────────┬────────────────────────────────▲───────────────────┘
-                    │ REST API (Auth/Docs)           │ WebSocket (Deltas/Cursors)
-                    ▼                                │
-┌────────────────────────────────────────────────────┴───────────────────┐
-│                              SERVER LAYER                              │
-│     Node.js + Express.js + Socket.IO + OT Transformation Engine        │
-└───────────────────┬────────────────────────────────────────────────────┘
-                    │ Mongoose ODM
-                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│                             DATABASE LAYER                             │
-│       MongoDB / In-Memory MongoDB (Users, Documents, Revision Logs)    │
-└────────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                                CLIENT LAYER                                 │
+│    React.js (Vite) + Quill.js Rich Editor + quill-cursors + Tailwind CSS     │
+└───────────────────────┬─────────────────────────────▲───────────────────────┘
+                        │ REST API (JSON / JWT)       │ WebSocket (Deltas / Cursors)
+                        ▼                             │
+┌─────────────────────────────────────────────────────┴───────────────────────┐
+│                                SERVER LAYER                                 │
+│        Node.js + Express.js + Socket.IO + Operational Transformation        │
+└───────────────────────┬─────────────────────────────────────────────────────┘
+                        │ Mongoose ODM
+                        ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                               DATABASE LAYER                                │
+│          MongoDB Atlas / Local MongoDB (Users, Documents, Revisions)        │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## Operational Transformation (OT) & Delta Synchronisation
+## ⚙️ Operational Transformation (OT) Engine
 
-The system uses Quill's **Delta** format to represent document changes as compact arrays of operations (`retain`, `insert`, `delete`).
+The system leverages **Quill Delta format** to represent text edits as compact operation sequences:
+- `insert`: Adds text or embed elements at cursor position.
+- `delete`: Deletes a specified length of characters.
+- `retain`: Preserves a range of characters with optional formatting attributes.
 
-When a client submits an edit with version $V_{client}$ while the server is at version $V_{server}$:
-- If $V_{client} < V_{server}$, the OT engine transforms the incoming delta against missed server operations using Delta transformation rules:
-$$\text{Delta}_{transformed} = \text{Delta}_{server}.\text{transform}(\text{Delta}_{client}, \text{priority})$$
-- The transformed delta is composed into the master server document state, guaranteeing that all connected clients converge to identical document content without data loss.
+### Transformation Rule
+When client $A$ submits delta $\Delta_A$ at document version $V$, while server is already at version $V' > V$:
+
+$$\Delta'_A = \text{transform}(\Delta_{server}, \Delta_A, \text{priority})$$
+
+The transformed delta $\Delta'_A$ is composed into the master server document state and broadcast to all other collaborators in the document room, ensuring document state convergence with zero divergence.
 
 ---
 
-## Tech Stack & Software Requirements
+## 🛠️ Technology Stack
 
-| Category | Technology | Version |
+| Layer | Technology | Purpose |
 | :--- | :--- | :--- |
-| **Runtime** | Node.js | v18+ / v24 |
-| **Frontend** | React.js (Vite) | v18 |
-| **Rich-Text Editor** | Quill.js + quill-cursors | v1.3.7 |
-| **Real-Time Layer** | Socket.IO | v4.x |
-| **Backend Framework** | Express.js | v4.x |
-| **Database** | MongoDB / Mongoose | v7 |
-| **Authentication** | JWT (jsonwebtoken) + bcryptjs | - |
-| **Styling** | Tailwind CSS | v4 |
+| **Frontend Framework** | React 18 (Vite) | High-performance component rendering & hot reload |
+| **Editor Core** | Quill.js v1.3.7 | Rich-text document DOM manipulation & Delta engine |
+| **Collaborator Cursors**| quill-cursors | Multi-user colored caret positioning & selection |
+| **Styling** | Tailwind CSS v4 | Responsive, modern UI design system |
+| **Icons** | Lucide React | Clean, scalable vector interface icons |
+| **Backend Runtime** | Node.js (v18+) | Non-blocking asynchronous event loop |
+| **Web Server** | Express.js v4 | RESTful routing, authentication & static asset serving |
+| **Real-Time Transport**| Socket.IO v4 | Low-latency WebSockets with polling fallback |
+| **Database** | MongoDB / Mongoose | Document storage, user accounts & revision history |
+| **Authentication** | JWT & Bcrypt.js | Stateless JSON Web Tokens & salted password hashing |
 
 ---
 
-## Getting Started & Running Locally
+## 📂 Project Directory Structure
 
-### 1. Installation
-Install root, server, and client dependencies with one command:
+```text
+Real_time_collaborative_document_editor/
+├── .env.example                     # Environment variables template (Root)
+├── .gitignore                       # Git ignore rules for node_modules, build, env
+├── package.json                     # Root scripts for build, server, client, dev
+├── README.md                        # Project documentation
+│
+├── server/                          # Backend Application
+│   ├── .env.example                 # Server environment template
+│   ├── package.json                 # Server dependencies & scripts
+│   ├── server.js                    # Express app, Socket.IO & DB initialization
+│   ├── middleware/
+│   │   └── auth.js                  # JWT authorization middleware
+│   ├── models/
+│   │   ├── Document.js              # Document schema & delta storage
+│   │   ├── Revision.js              # Revision snapshot schema
+│   │   └── User.js                  # User profile & credentials schema
+│   ├── routes/
+│   │   ├── authRoutes.js            # /api/auth (register, login, me)
+│   │   └── docRoutes.js             # /api/documents (CRUD & revisions)
+│   └── socket/
+│       ├── otEngine.js              # Operational Transformation engine
+│       └── socketHandler.js         # Socket.IO room events & cursor broadcasting
+│
+└── client/                          # Frontend Application (React + Vite)
+    ├── .env.example                 # Client environment template
+    ├── index.html                   # HTML entry point & Google Fonts
+    ├── package.json                 # Client dependencies (React, Quill, Tailwind)
+    ├── vite.config.js               # Vite build configuration & development proxy
+    └── src/
+        ├── App.jsx                  # Root router & protected route guards
+        ├── main.jsx                 # React DOM mount point
+        ├── index.css                # Global Tailwind CSS styles
+        ├── context/
+        │   └── AuthContext.jsx      # Authentication provider & Axios base config
+        ├── components/
+        │   ├── Navbar.jsx           # App navigation bar & user profile badge
+        │   └── RevisionHistoryModal.jsx # Version history timeline viewer
+        └── pages/
+            ├── Dashboard.jsx        # Document management dashboard
+            ├── EditorPage.jsx       # Collaborative editor with live presence
+            ├── Login.jsx            # User login page
+            └── Register.jsx         # User registration page
+```
+
+---
+
+## 🔌 API & WebSocket Protocol Reference
+
+### REST API Endpoints
+
+| Method | Endpoint | Description | Auth Required |
+| :--- | :--- | :--- | :---: |
+| `POST` | `/api/auth/register` | Register a new user account | No |
+| `POST` | `/api/auth/login` | Authenticate user & receive JWT token | No |
+| `GET` | `/api/auth/me` | Fetch authenticated user profile | **Yes** |
+| `GET` | `/api/documents` | List user's documents | **Yes** |
+| `POST` | `/api/documents` | Create a new collaborative document | **Yes** |
+| `GET` | `/api/documents/:id` | Fetch document content & metadata | **Yes** |
+| `PUT` | `/api/documents/:id` | Update document title or visibility | **Yes** |
+| `DELETE`| `/api/documents/:id` | Delete document & revision logs | **Yes** |
+| `GET` | `/api/documents/:id/revisions` | Fetch revision history snapshots | **Yes** |
+| `GET` | `/api/health` | Server & database diagnostic health check | No |
+
+### WebSocket Event Protocol (Socket.IO)
+
+| Event Name | Direction | Payload Description |
+| :--- | :--- | :--- |
+| `join-document` | Client $\rightarrow$ Server | Joins document room with user metadata |
+| `load-document` | Server $\rightarrow$ Client | Transmits initial document Delta and version |
+| `send-changes` | Client $\rightarrow$ Server | Sends local Delta operations to OT engine |
+| `receive-changes`| Server $\rightarrow$ Client | Broadcasts transformed Delta & incremented version |
+| `change-ack` | Server $\rightarrow$ Client | Acknowledges Delta application to origin client |
+| `cursor-move` | Client $\rightarrow$ Server | Transmits live selection/caret index |
+| `cursor-update` | Server $\rightarrow$ Client | Broadcasts collaborator cursor positions |
+| `presence-update`| Server $\rightarrow$ Client | Updates active collaborator roster |
+| `title-update` | Client $\rightarrow$ Server | Renames document live across all clients |
+
+---
+
+## 🚀 Quick Start & Local Development
+
+### Prerequisites
+- [Node.js](https://nodejs.org/) (v18 or higher)
+- [npm](https://www.npmjs.com/) (v9 or higher)
+
+### 1. Clone & Install Dependencies
 ```bash
+git clone https://github.com/darshan8970/Real_time_collaborative_document_editor.git
+cd Real_time_collaborative_document_editor
 npm run install-all
 ```
 
-### 2. Environment Setup (Optional)
-Create a `.env` file in the `server/` directory if you wish to connect to a remote MongoDB instance:
-```env
-PORT=5000
-MONGODB_URI=mongodb://localhost:27017/collaborative_editor
-JWT_SECRET=your_secret_key_here
+### 2. Configure Environment (Optional for Local Dev)
+```bash
+cp .env.example server/.env
 ```
-*Note: If no `MONGODB_URI` is supplied, the backend will automatically spin up an in-memory MongoDB server instance for instant local development out-of-the-box!*
+*(If no `MONGODB_URI` is provided, the server operates automatically in high-speed local memory mode for immediate zero-config testing).*
 
-### 3. Start Development Servers
-Run both client and server concurrently:
+### 3. Run Development Servers
 ```bash
 npm run dev
 ```
-
 - **Frontend App**: `http://localhost:5173`
 - **Backend API & WebSockets**: `http://localhost:5000`
 
 ---
 
-## Project Directory Structure
+## 🌐 Production Cloud Deployment Guide
 
-```
-Real_time_collaborator/
-├── package.json                   # Root package & scripts (concurrently)
-├── README.md                      # Academic & technical documentation
-├── server/                        # Backend Node.js / Express / Socket.IO
-│   ├── server.js                  # Main server entry & MongoDB setup
-│   ├── models/                    # Mongoose schemas (User, Document, Revision)
-│   ├── middleware/                # JWT Auth middleware
-│   ├── routes/                    # REST routes (/api/auth, /api/documents)
-│   └── socket/                    # OT Engine & Socket.IO handlers
-└── client/                        # Frontend React.js / Vite / Tailwind
-    ├── index.html                 # HTML container & Google Fonts
-    ├── vite.config.js             # Vite configuration & API proxy
-    └── src/
-        ├── App.jsx                # Routing & Auth protection
-        ├── main.jsx               # React DOM root
-        ├── context/AuthContext.jsx# Authentication state
-```
-
----
-
-## Cloud Deployment Guide
-
-This project is configured for seamless deployment to modern cloud hosting platforms.
-
-### Option 1: Unified Deployment on Render (Recommended)
+### Option 1: Unified Monolith Deployment on Render (Recommended)
 
 1. Push your repository to **GitHub**.
-2. Go to [Render Dashboard](https://dashboard.render.com/) and click **New +** -> **Web Service**.
-3. Connect your GitHub repository.
-4. Configure the settings:
+2. Log in to [Render Dashboard](https://dashboard.render.com/) -> Click **New +** -> **Web Service**.
+3. Connect your repository and configure:
    - **Environment**: `Node`
    - **Build Command**: `npm run build`
    - **Start Command**: `npm start`
-5. In **Environment Variables**, add:
+   - **Instance Type**: `Free`
+4. Add **Environment Variables**:
    - `NODE_ENV` = `production`
    - `MONGODB_URI` = `mongodb+srv://<username>:<password>@cluster.mongodb.net/collab-editor?retryWrites=true&w=majority`
    - `JWT_SECRET` = `<your-secure-random-secret>`
    - `CLIENT_URL` = `*`
-6. Click **Deploy Web Service**. Render will automatically build the client, host the backend, and serve both on a single URL!
+5. Click **Deploy Web Service**.
 
 ---
 
 ### Option 2: Decoupled Deployment (Vercel Frontend + Render Backend)
 
-#### A. Backend (Render / Railway)
-- **Root Directory**: `server` (or run from root with build command `npm install --prefix server` and start command `npm run server`)
-- **Environment Variables**:
-  - `MONGODB_URI` = `<your-mongodb-atlas-uri>`
-  - `JWT_SECRET` = `<your-jwt-secret>`
-  - `CLIENT_URL` = `https://your-frontend.vercel.app`
+#### A. Backend on Render
+- **Root Directory**: `server`
+- **Build Command**: `npm install`
+- **Start Command**: `npm start`
+- **Environment Variables**: `MONGODB_URI`, `JWT_SECRET`, `NODE_ENV=production`, `CLIENT_URL=https://your-app.vercel.app`
 
-#### B. Frontend (Vercel)
+#### B. Frontend on Vercel
 - **Framework Preset**: `Vite`
 - **Root Directory**: `client`
 - **Build Command**: `npm run build`
 - **Output Directory**: `dist`
-- **Environment Variables**:
-  - `VITE_SERVER_URL` = `https://your-backend.onrender.com`
+- **Environment Variables**: `VITE_SERVER_URL=https://your-backend.onrender.com`
 
 ---
 
-### Option 3: Docker / VPS Deployment
+## 📜 License
 
-You can run the production server directly with:
-```bash
-npm run build
-npm start
-```
-The server will bind to `process.env.PORT` (default `5000`) and serve the full React application with real-time WebSockets and API routes.
+This project is licensed under the **ISC License**.
 
+---
+
+<div align="center">
+Developed as part of <b>Project Phase-I (BCG685)</b> • Ghousia College of Engineering, Ramanagaram
+</div>
