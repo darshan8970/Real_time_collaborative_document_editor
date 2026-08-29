@@ -36,12 +36,19 @@ export default function EditorPage() {
   const [copied, setCopied] = useState(false);
   const [isRevisionOpen, setIsRevisionOpen] = useState(false);
 
+  const Delta = Quill.import('delta');
+
   const socketRef = useRef(null);
   const quillRef = useRef(null);
   const editorContainerRef = useRef(null);
   const cursorsModuleRef = useRef(null);
   const versionRef = useRef(0);
-  const isLocalChangeRef = useRef(false);
+  
+  // Jupiter OT client state machine:
+  // inflightDeltaRef: operations sent to server, waiting for 'change-ack'
+  // bufferDeltaRef: local operations typed while waiting for inflightDeltaRef to be acknowledged
+  const inflightDeltaRef = useRef(null);
+  const bufferDeltaRef = useRef(null);
 
   useEffect(() => {
     if (!documentId) return;
@@ -91,14 +98,25 @@ export default function EditorPage() {
         if (source !== 'user') return;
 
         setSaveStatus('Saving...');
-        isLocalChangeRef.current = true;
 
-        // Emit text edit delta along with current version counter to server OT engine
-        socket.emit('send-changes', {
-          documentId,
-          delta: delta.ops,
-          version: versionRef.current,
-        });
+        const localDelta = new Delta(delta.ops);
+
+        if (inflightDeltaRef.current === null) {
+          // No edit currently in-flight to server -> send immediately
+          inflightDeltaRef.current = localDelta;
+          socket.emit('send-changes', {
+            documentId,
+            delta: localDelta.ops,
+            version: versionRef.current,
+          });
+        } else {
+          // An operation is already in-flight. Buffer subsequent edits without sending stale versions
+          if (bufferDeltaRef.current === null) {
+            bufferDeltaRef.current = localDelta;
+          } else {
+            bufferDeltaRef.current = bufferDeltaRef.current.compose(localDelta);
+          }
+        }
 
         // Broadcast updated cursor position while typing
         const sel = quill.getSelection();
@@ -129,6 +147,8 @@ export default function EditorPage() {
     // Socket Event: Load Initial Document state
     socket.on('load-document', ({ delta, version, title: docTitle }) => {
       versionRef.current = version;
+      inflightDeltaRef.current = null;
+      bufferDeltaRef.current = null;
       if (docTitle) setTitle(docTitle);
       if (quillRef.current && delta) {
         quillRef.current.setContents(delta, 'silent');
@@ -140,16 +160,59 @@ export default function EditorPage() {
     // Socket Event: Server OT Acknowledge for local edit
     socket.on('change-ack', ({ newVersion }) => {
       versionRef.current = newVersion;
-      setSaveStatus('Saved to Cloud');
+      inflightDeltaRef.current = null;
+
+      // If edits occurred while waiting for ack, dispatch the combined buffer immediately
+      if (bufferDeltaRef.current !== null) {
+        inflightDeltaRef.current = bufferDeltaRef.current;
+        bufferDeltaRef.current = null;
+        socket.emit('send-changes', {
+          documentId,
+          delta: inflightDeltaRef.current.ops,
+          version: versionRef.current,
+        });
+      } else {
+        setSaveStatus('Saved to Cloud');
+      }
     });
 
     // Socket Event: Receive transformed deltas from collaborators
     socket.on('receive-changes', ({ delta, version, user: senderUser }) => {
-      versionRef.current = version;
-      if (quillRef.current && delta) {
-        quillRef.current.updateContents(delta, 'silent');
+      if (!quillRef.current || !delta) return;
+
+      let remoteDelta = new Delta(delta);
+
+      // Operational Transformation against unacknowledged in-flight edits
+      if (inflightDeltaRef.current !== null) {
+        const transformedRemote = inflightDeltaRef.current.transform(remoteDelta, false);
+        const transformedInflight = remoteDelta.transform(inflightDeltaRef.current, true);
+        remoteDelta = transformedRemote;
+        inflightDeltaRef.current = transformedInflight;
       }
-      setSaveStatus('Saved to Cloud');
+
+      // Operational Transformation against buffered pending local edits
+      if (bufferDeltaRef.current !== null) {
+        const transformedRemote = bufferDeltaRef.current.transform(remoteDelta, false);
+        const transformedBuffer = remoteDelta.transform(bufferDeltaRef.current, true);
+        remoteDelta = transformedRemote;
+        bufferDeltaRef.current = transformedBuffer;
+      }
+
+      versionRef.current = version;
+
+      // Retain correct cursor position when applying remote edits to local editor
+      const currentSelection = quillRef.current.getSelection();
+      if (currentSelection) {
+        const newIndex = remoteDelta.transformPosition(currentSelection.index);
+        quillRef.current.updateContents(remoteDelta, 'silent');
+        quillRef.current.setSelection(newIndex, currentSelection.length, 'silent');
+      } else {
+        quillRef.current.updateContents(remoteDelta, 'silent');
+      }
+
+      if (inflightDeltaRef.current === null && bufferDeltaRef.current === null) {
+        setSaveStatus('Saved to Cloud');
+      }
     });
 
     // Socket Event: Presence Update (Active collaborators list)
