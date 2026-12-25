@@ -94,6 +94,12 @@ export default function EditorPage() {
   const editorContainerRef = useRef(null);
   const cursorsModuleRef = useRef(null);
   const versionRef = useRef(0);
+  const userRef = useRef(user);
+  const [docVersion, setDocVersion] = useState(0);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
   
   // Jupiter OT client state machine:
   // inflightDeltaRef: operations sent to server, waiting for 'change-ack'
@@ -107,8 +113,11 @@ export default function EditorPage() {
     // Connect Socket.IO client (uses custom backend URL in decoupled setups, or current host in unified deployments)
     const serverUrl = import.meta.env.VITE_SERVER_URL || window.location.origin;
     const socket = io(serverUrl, {
-      transports: ['websocket', 'polling'],
+      transports: ['polling', 'websocket'],
       withCredentials: true,
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
     });
     socketRef.current = socket;
 
@@ -211,7 +220,7 @@ export default function EditorPage() {
           socket.emit('cursor-move', {
             documentId,
             range: sel,
-            user,
+            user: userRef.current,
           });
         }
       });
@@ -222,18 +231,29 @@ export default function EditorPage() {
           socket.emit('cursor-move', {
             documentId,
             range,
-            user,
+            user: userRef.current,
           });
         }
       });
     }
 
-    // Socket Event: Join Document
-    socket.emit('join-document', { documentId, user });
+    // Join (and automatically re-join on reconnect) so socket is always in the room
+    const emitJoin = () => {
+      socket.emit('join-document', {
+        documentId,
+        user: userRef.current,
+      });
+    };
+
+    socket.on('connect', emitJoin);
+    if (socket.connected) {
+      emitJoin();
+    }
 
     // Socket Event: Load Initial Document state
     socket.on('load-document', ({ delta, version, title: docTitle }) => {
       versionRef.current = version;
+      setDocVersion(version);
       inflightDeltaRef.current = null;
       bufferDeltaRef.current = null;
       if (docTitle) setTitle(docTitle);
@@ -268,6 +288,7 @@ export default function EditorPage() {
     // Socket Event: Server OT Acknowledge for local edit
     socket.on('change-ack', ({ newVersion }) => {
       versionRef.current = newVersion;
+      setDocVersion(newVersion);
       inflightDeltaRef.current = null;
 
       // If edits occurred while waiting for ack, dispatch the combined buffer immediately
@@ -288,7 +309,8 @@ export default function EditorPage() {
     socket.on('receive-changes', ({ delta, version, user: senderUser }) => {
       if (!quillRef.current || !delta) return;
 
-      let remoteDelta = new Delta(delta);
+      const deltaOps = Array.isArray(delta) ? delta : delta.ops || [];
+      let remoteDelta = new Delta(deltaOps);
 
       // Operational Transformation against unacknowledged in-flight edits
       if (inflightDeltaRef.current !== null) {
@@ -307,6 +329,7 @@ export default function EditorPage() {
       }
 
       versionRef.current = version;
+      setDocVersion(version);
 
       // Retain correct cursor position when applying remote edits to local editor
       const currentSelection = quillRef.current.getSelection();
@@ -331,12 +354,18 @@ export default function EditorPage() {
     // Socket Event: Live Cursor position updates from collaborators
     socket.on('cursor-update', ({ socketId, user: cursorUser, range }) => {
       if (!quillRef.current || !editorContainerRef.current || !socketId || !range) return;
+      // Never render our own cursor overlay
+      if (socketId === socket.id) return;
 
       try {
-        const bounds = quillRef.current.getBounds(range.index, range.length || 0);
+        const maxIndex = Math.max(0, quillRef.current.getLength() - 1);
+        const safeIndex = Math.min(Math.max(0, range.index || 0), maxIndex);
+        const safeLength = Math.min(Math.max(0, range.length || 0), maxIndex - safeIndex);
+        const bounds = quillRef.current.getBounds(safeIndex, safeLength);
         if (!bounds) return;
 
         const userName = cursorUser?.name || 'Collaborator';
+        const userColor = cursorUser?.avatarColor || '#60A5FA';
         const containerEl = editorContainerRef.current;
         let cursorEl = document.getElementById(`custom-cursor-${socketId}`);
 
@@ -347,12 +376,12 @@ export default function EditorPage() {
 
           const caret = document.createElement('div');
           caret.className = 'custom-cursor-caret';
-          caret.style.backgroundColor = cursorUser?.avatarColor || '#60A5FA';
+          caret.style.backgroundColor = userColor;
           caret.style.height = `${bounds.height || 22}px`;
 
           const flag = document.createElement('div');
           flag.className = 'custom-cursor-flag';
-          flag.style.backgroundColor = cursorUser?.avatarColor || '#60A5FA';
+          flag.style.backgroundColor = userColor;
           flag.innerText = userName;
 
           cursorEl.appendChild(caret);
@@ -361,7 +390,15 @@ export default function EditorPage() {
           containerEl.appendChild(cursorEl);
         } else {
           const caret = cursorEl.querySelector('.custom-cursor-caret');
-          if (caret) caret.style.height = `${bounds.height || 22}px`;
+          if (caret) {
+            caret.style.backgroundColor = userColor;
+            caret.style.height = `${bounds.height || 22}px`;
+          }
+          const flag = cursorEl.querySelector('.custom-cursor-flag');
+          if (flag) {
+            flag.style.backgroundColor = userColor;
+            flag.innerText = userName;
+          }
         }
 
         // Exact 1:1 pixel alignment on text caret (bounds includes editor padding)
@@ -968,7 +1005,7 @@ export default function EditorPage() {
                   {saveStatus}
                 </span>
                 <span>•</span>
-                <span>v{versionRef.current}</span>
+                <span>v{docVersion}</span>
               </div>
             </div>
           </div>
@@ -1379,7 +1416,7 @@ export default function EditorPage() {
               {collaborators.length || 1} online
             </span>
             <span className="text-slate-600">|</span>
-            <span>OT v{versionRef.current}</span>
+            <span>OT v{docVersion}</span>
           </div>
         </div>
       </main>

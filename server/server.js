@@ -19,8 +19,9 @@ const app = express();
 const server = http.createServer(app);
 
 const allowedOrigins = process.env.CLIENT_URL || process.env.CORS_ORIGIN || '*';
+const corsOrigin = allowedOrigins === '*' ? true : allowedOrigins.split(',').map((o) => o.trim());
 const corsOptions = {
-  origin: allowedOrigins === '*' ? '*' : allowedOrigins.split(',').map((o) => o.trim()),
+  origin: corsOrigin,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   credentials: true,
 };
@@ -75,10 +76,11 @@ if (clientDistPath) {
 
 const io = new Server(server, {
   cors: {
-    origin: allowedOrigins === '*' ? '*' : allowedOrigins.split(',').map((o) => o.trim()),
+    origin: corsOrigin,
     methods: ['GET', 'POST'],
     credentials: true,
   },
+  allowEIO3: true,
 });
 
 setupSocketIO(io);
