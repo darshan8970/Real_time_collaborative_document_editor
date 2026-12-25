@@ -39,47 +39,53 @@ router.get('/', authMiddleware, async (req, res) => {
 
 // Create new document
 router.post('/', authMiddleware, async (req, res) => {
-  const { title } = req.body;
-  const documentId = uuidv4();
-
-  const newDocObj = {
-    documentId,
-    title: title || 'Untitled Document',
-    owner: {
-      _id: req.user.id,
-      name: req.user.name,
-      email: req.user.email,
-      avatarColor: req.user.avatarColor,
-    },
-    collaborators: [req.user.id],
-    data: { ops: [{ insert: 'Welcome to your collaborative document!\n' }] },
-    version: 0,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-
   try {
-    if (mongoose.connection.readyState === 1) {
-      const document = new Document({
-        documentId,
-        title: newDocObj.title,
-        owner: req.user.id,
-        collaborators: [req.user.id],
-        data: newDocObj.data,
-      });
+    const { title } = req.body || {};
+    const documentId = uuidv4();
+    const userId = req.user?.id || req.user?._id || 'anon_user';
 
-      await document.save();
-      const populated = await Document.findById(document._id).populate('owner', 'name email avatarColor');
-      const docObject = populated.toObject();
-      memoryDocs.set(documentId, docObject);
-      return res.status(201).json(docObject);
+    const newDocObj = {
+      documentId,
+      title: title || 'Untitled Document',
+      owner: {
+        _id: userId,
+        name: req.user?.name || 'Anonymous User',
+        email: req.user?.email || '',
+        avatarColor: req.user?.avatarColor || '#60A5FA',
+      },
+      collaborators: [userId],
+      data: { ops: [{ insert: 'Welcome to your collaborative document!\n' }] },
+      version: 0,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    try {
+      if (mongoose.connection.readyState === 1) {
+        const document = new Document({
+          documentId,
+          title: newDocObj.title,
+          owner: userId,
+          collaborators: [userId],
+          data: newDocObj.data,
+        });
+
+        await document.save();
+        const populated = await Document.findById(document._id).populate('owner', 'name email avatarColor');
+        const docObject = populated ? populated.toObject() : newDocObj;
+        memoryDocs.set(documentId, docObject);
+        return res.status(201).json(docObject);
+      }
+    } catch (error) {
+      console.warn('MongoDB save warning (using in-memory fallback):', error.message);
     }
-  } catch (error) {
-    console.warn('MongoDB save warning (using in-memory fallback):', error.message);
-  }
 
-  memoryDocs.set(documentId, newDocObj);
-  return res.status(201).json(newDocObj);
+    memoryDocs.set(documentId, newDocObj);
+    return res.status(201).json(newDocObj);
+  } catch (fatalErr) {
+    console.error('Fatal document creation error:', fatalErr);
+    return res.status(500).json({ message: 'Internal server error while creating document' });
+  }
 });
 
 // Get single document by documentId UUID

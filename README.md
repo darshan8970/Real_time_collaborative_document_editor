@@ -33,6 +33,12 @@ A modern, high-concurrency, full-stack collaborative rich-text editor powered by
 
 - **⚡ Real-Time Collaboration**: Sub-millisecond bi-directional sync powered by WebSockets (`Socket.IO`).
 - **🧠 Conflict-Free OT Engine**: Server-side Operational Transformation resolves concurrent edits and ensures document convergence.
+- **✨ AI Writing Assistant (Roadmap Feature)**:
+  - **Inline Predictive Autocomplete**: Ghost text suggestions as you type with one-press <kbd>Tab</kbd> acceptance.
+  - **Contextual Grammar & Spell Checker**: In-depth scanning with one-click replacements and diff previews.
+  - **Tone & Rewrite Tools**: Polish, condense, summarize, or instruct AI via custom prompts.
+  - **Synchronized via OT**: AI insertions and grammar fixes seamlessly propagate across all collaborators in real-time.
+  - **Multi-Provider Support**: Built-in intelligent engine (zero setup/offline), Google Gemini, OpenAI, or Groq.
 - **👥 Multi-User Presence & Cursors**: Live visual caret markers, text selections, and user labels in real-time (`quill-cursors`).
 - **🔒 Secure Authentication**: Stateless JWT auth with bcrypt-hashed credentials and protected routes.
 - **🕒 Version History & Snapshot Auditing**: Auto-save mechanism with an interactive revision timeline viewer.
