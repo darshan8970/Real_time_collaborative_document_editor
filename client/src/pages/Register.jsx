@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { FileText, UserPlus, User, Mail, Lock, AlertCircle } from 'lucide-react';
 
@@ -11,6 +11,8 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const { register } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirectTarget = searchParams.get('redirect') || '/dashboard';
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -19,7 +21,7 @@ export default function Register() {
 
     try {
       await register(name, email, password);
-      navigate('/dashboard');
+      navigate(redirectTarget, { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'Registration failed. Please try again.');
     } finally {
@@ -116,7 +118,10 @@ export default function Register() {
 
         <p class="text-center text-sm text-slate-400 mt-6">
           Already have an account?{' '}
-          <Link to="/login" class="text-indigo-400 hover:text-indigo-300 font-semibold transition-colors">
+          <Link
+            to={searchParams.get('redirect') ? `/login?redirect=${encodeURIComponent(searchParams.get('redirect'))}` : '/login'}
+            class="text-indigo-400 hover:text-indigo-300 font-semibold transition-colors"
+          >
             Sign In
           </Link>
         </p>

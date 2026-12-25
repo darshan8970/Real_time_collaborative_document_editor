@@ -96,6 +96,7 @@ export default function EditorPage() {
   const versionRef = useRef(0);
   const userRef = useRef(user);
   const [docVersion, setDocVersion] = useState(0);
+  const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
     userRef.current = user;
@@ -239,6 +240,7 @@ export default function EditorPage() {
 
     // Join (and automatically re-join on reconnect) so socket is always in the room
     const emitJoin = () => {
+      setIsConnected(true);
       socket.emit('join-document', {
         documentId,
         user: userRef.current,
@@ -246,6 +248,8 @@ export default function EditorPage() {
     };
 
     socket.on('connect', emitJoin);
+    socket.on('disconnect', () => setIsConnected(false));
+    socket.on('connect_error', () => setIsConnected(false));
     if (socket.connected) {
       emitJoin();
     }
@@ -1411,9 +1415,17 @@ export default function EditorPage() {
             </span>
           </div>
           <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              {collaborators.length || 1} online
+            <span
+              className={`flex items-center gap-1.5 font-medium ${
+                isConnected ? 'text-emerald-400' : 'text-amber-400'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                  isConnected ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              {isConnected ? `${collaborators.length || 1} online` : 'Reconnecting...'}
             </span>
             <span className="text-slate-600">|</span>
             <span>OT v{docVersion}</span>
