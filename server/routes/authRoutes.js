@@ -4,11 +4,9 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const { authMiddleware, JWT_SECRET } = require('../middleware/auth');
+const fileStore = require('../services/fileStore');
 
 const router = express.Router();
-
-// In-memory fallback user store when MongoDB is disconnected
-const memoryUsers = new Map();
 
 const getRandomColor = () => {
   const colors = [
@@ -66,8 +64,8 @@ router.post('/register', async (req, res) => {
     console.warn('MongoDB register warning (using memory fallback):', error.message);
   }
 
-  // In-memory fallback
-  if (memoryUsers.has(normalizedEmail)) {
+  // Persistent file-store fallback
+  if (fileStore.getUserByEmail(normalizedEmail)) {
     return res.status(400).json({ message: 'User with this email already exists' });
   }
 
@@ -81,7 +79,8 @@ router.post('/register', async (req, res) => {
     password: hashedPassword,
     avatarColor: getRandomColor(),
   };
-  memoryUsers.set(normalizedEmail, user);
+  fileStore.setUser(normalizedEmail, user);
+  fileStore.saveNow();
 
   const token = jwt.sign(
     { id: user._id, name: user.name, email: user.email, avatarColor: user.avatarColor },
@@ -121,7 +120,7 @@ router.post('/login', async (req, res) => {
   }
 
   if (!user) {
-    user = memoryUsers.get(normalizedEmail);
+    user = fileStore.getUserByEmail(normalizedEmail);
   }
 
   if (!user) {

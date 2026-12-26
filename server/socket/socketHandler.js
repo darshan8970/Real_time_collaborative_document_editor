@@ -146,6 +146,7 @@ function setupSocketIO(io) {
       const docState = otEngine.documents.get(documentId);
       if (docState) {
         docState.title = title;
+        otEngine.saveImmediately(documentId);
       }
       socket.to(documentId).emit('title-changed', { title });
     });

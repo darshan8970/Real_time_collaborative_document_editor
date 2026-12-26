@@ -2,6 +2,7 @@ const Delta = require('quill-delta');
 const mongoose = require('mongoose');
 const Document = require('../models/Document');
 const Revision = require('../models/Revision');
+const fileStore = require('../services/fileStore');
 
 class OTEngine {
   constructor() {
@@ -30,9 +31,12 @@ class OTEngine {
           });
           await docRecord.save();
         }
+      } else {
+        docRecord = fileStore.getDocument(documentId);
       }
     } catch (err) {
-      console.warn('MongoDB query warning in OT Engine (using memory fallback):', err.message);
+      console.warn('MongoDB query warning in OT Engine (using persistent file store):', err.message);
+      docRecord = fileStore.getDocument(documentId);
     }
 
     const docState = {
@@ -43,6 +47,9 @@ class OTEngine {
     };
 
     this.documents.set(documentId, docState);
+    if (!docRecord) {
+      fileStore.updateDocumentContent(documentId, docState.delta.ops, docState.version, docState.title);
+    }
     return docState;
   }
 
@@ -107,6 +114,22 @@ class OTEngine {
 
     const timer = setTimeout(async () => {
       try {
+        // Always persist to disk fileStore so edits survive restarts even without MongoDB
+        fileStore.updateDocumentContent(
+          documentId,
+          docState.delta.ops,
+          docState.version,
+          docState.title
+        );
+        fileStore.addRevision(documentId, {
+          documentId,
+          version: docState.version,
+          delta: lastDelta.ops || lastDelta,
+          user: user ? { id: user.id, name: user.name, email: user.email } : null,
+          summary: `Edit by ${user?.name || 'Anonymous'}`,
+          createdAt: new Date().toISOString(),
+        });
+
         if (mongoose.connection.readyState === 1) {
           await Document.findOneAndUpdate(
             { documentId },
@@ -132,7 +155,7 @@ class OTEngine {
       } finally {
         this.saveTimers.delete(documentId);
       }
-    }, 1000); // 1-second auto-save debounce interval
+    }, 500); // 0.5-second auto-save debounce interval
 
     this.saveTimers.set(documentId, timer);
   }
@@ -141,6 +164,13 @@ class OTEngine {
   async saveImmediately(documentId) {
     const docState = this.documents.get(documentId);
     if (docState) {
+      fileStore.updateDocumentContent(
+        documentId,
+        docState.delta.ops,
+        docState.version,
+        docState.title
+      );
+      fileStore.saveNow();
       try {
         if (mongoose.connection.readyState === 1) {
           await Document.findOneAndUpdate(

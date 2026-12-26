@@ -4,12 +4,9 @@ const mongoose = require('mongoose');
 const Document = require('../models/Document');
 const Revision = require('../models/Revision');
 const { authMiddleware } = require('../middleware/auth');
+const fileStore = require('../services/fileStore');
 
 const router = express.Router();
-
-// In-memory document fallback store
-const memoryDocs = new Map();
-const memoryRevisions = new Map(); // documentId -> Array of revisions
 
 // Get list of documents for logged in user
 router.get('/', authMiddleware, async (req, res) => {
@@ -31,10 +28,7 @@ router.get('/', authMiddleware, async (req, res) => {
     console.warn('MongoDB query warning (using in-memory fallback):', error.message);
   }
 
-  const docs = Array.from(memoryDocs.values()).sort(
-    (a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)
-  );
-  return res.json(docs);
+  return res.json(fileStore.getAllDocuments());
 });
 
 // Create new document
@@ -73,14 +67,15 @@ router.post('/', authMiddleware, async (req, res) => {
         await document.save();
         const populated = await Document.findById(document._id).populate('owner', 'name email avatarColor');
         const docObject = populated ? populated.toObject() : newDocObj;
-        memoryDocs.set(documentId, docObject);
+        fileStore.setDocument(documentId, docObject);
         return res.status(201).json(docObject);
       }
     } catch (error) {
-      console.warn('MongoDB save warning (using in-memory fallback):', error.message);
+      console.warn('MongoDB save warning (using persistent file store):', error.message);
     }
 
-    memoryDocs.set(documentId, newDocObj);
+    fileStore.setDocument(documentId, newDocObj);
+    fileStore.saveNow();
     return res.status(201).json(newDocObj);
   } catch (fatalErr) {
     console.error('Fatal document creation error:', fatalErr);
@@ -112,14 +107,14 @@ router.get('/:id', authMiddleware, async (req, res) => {
       }
 
       const docObject = document.toObject();
-      memoryDocs.set(docId, docObject);
+      fileStore.setDocument(docId, docObject);
       return res.json(docObject);
     }
   } catch (error) {
-    console.warn('MongoDB fetch warning (using in-memory fallback):', error.message);
+    console.warn('MongoDB fetch warning (using persistent file store):', error.message);
   }
 
-  let document = memoryDocs.get(docId);
+  let document = fileStore.getDocument(docId);
   if (!document) {
     document = {
       documentId: docId,
@@ -133,10 +128,10 @@ router.get('/:id', authMiddleware, async (req, res) => {
       collaborators: [req.user.id],
       data: { ops: [{ insert: '\n' }] },
       version: 0,
-      createdAt: new Date(),
-      updatedAt: new Date(),
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
-    memoryDocs.set(docId, document);
+    fileStore.setDocument(docId, document);
   }
   return res.json(document);
 });
@@ -156,19 +151,20 @@ router.put('/:id', authMiddleware, async (req, res) => {
 
       if (document) {
         const docObject = document.toObject();
-        memoryDocs.set(docId, docObject);
+        fileStore.setDocument(docId, docObject);
         return res.json(docObject);
       }
     }
   } catch (error) {
-    console.warn('MongoDB update warning (using in-memory fallback):', error.message);
+    console.warn('MongoDB update warning (using persistent file store):', error.message);
   }
 
-  const document = memoryDocs.get(docId);
+  const document = fileStore.getDocument(docId);
   if (!document) return res.status(404).json({ message: 'Document not found' });
   if (title !== undefined) document.title = title;
   if (isPublic !== undefined) document.isPublic = isPublic;
-  document.updatedAt = new Date();
+  document.updatedAt = new Date().toISOString();
+  fileStore.setDocument(docId, document);
   return res.json(document);
 });
 
@@ -185,8 +181,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     console.warn('MongoDB delete warning:', error.message);
   }
 
-  memoryDocs.delete(docId);
-  memoryRevisions.delete(docId);
+  fileStore.deleteDocument(docId);
   return res.json({ message: 'Document deleted successfully' });
 });
 
@@ -205,7 +200,7 @@ router.get('/:id/revisions', authMiddleware, async (req, res) => {
     console.warn('MongoDB revision query warning:', error.message);
   }
 
-  const revs = memoryRevisions.get(docId) || [];
+  const revs = fileStore.getRevisions(docId);
   return res.json(revs.slice().reverse());
 });
 
