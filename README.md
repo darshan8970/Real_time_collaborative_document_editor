@@ -6,7 +6,7 @@ A modern, high-concurrency, full-stack collaborative rich-text editor powered by
 
 <br />
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Visit%20App-2563eb?style=for-the-badge&logo=render&logoColor=white)]([https://real-time-collaborative-document-editor.onrender.com](https://real-time-collaborative-document-editor-sxt4.onrender.com))
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Visit%20App-2563eb?style=for-the-badge&logo=render&logoColor=white)](https://real-time-collaborative-document-editor-sxt4.onrender.com)
 [![GitHub](https://img.shields.io/badge/GitHub-Repository-181717?style=for-the-badge&logo=github)](https://github.com/darshan8970/Real_time_collaborative_document_editor)
 
 <br />
@@ -24,7 +24,7 @@ A modern, high-concurrency, full-stack collaborative rich-text editor powered by
 
 ## 🌐 Live Application
 
-> 🚀 **Live URL**: **[https://real-time-collaborative-document-editor.onrender.com](https://real-time-collaborative-document-editor.onrender.com)**  
+> 🚀 **Live URL**: **[https://real-time-collaborative-document-editor-sxt4.onrender.com](https://real-time-collaborative-document-editor-sxt4.onrender.com)**  
 > *(Open in two browser windows or share the link with peers to test real-time collaboration)*
 
 ---
