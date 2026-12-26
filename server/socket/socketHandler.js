@@ -70,7 +70,7 @@ function setupSocketIO(io) {
     });
 
     // Handle real-time text edits via OT Engine
-    socket.on('send-changes', async ({ documentId, delta, version }) => {
+    socket.on('send-changes', async ({ documentId, delta, version, cursor }) => {
       if (!documentId || !delta) return;
 
       // Defensively ensure socket is in the room (e.g., after proxy reconnect)
@@ -88,14 +88,22 @@ function setupSocketIO(io) {
           currentUserInfo
         );
 
+        // Update sender's latest cursor right next to the typed text
+        const roomMap = activeRoomCollaborators.get(documentId);
+        if (cursor && roomMap && roomMap.has(socket.id)) {
+          roomMap.get(socket.id).cursor = cursor;
+        }
+
         // Acknowledge issuer with transformed version
         socket.emit('change-ack', { newVersion });
 
-        // Broadcast transformed delta ops array & new version to all OTHER clients in document room
+        // Broadcast transformed delta ops array, sender socketId, & exact cursor right next to the edit
         socket.to(documentId).emit('receive-changes', {
           delta: transformedDelta.ops || [],
           version: newVersion,
           user: currentUserInfo,
+          socketId: socket.id,
+          cursor: cursor || null,
         });
       } catch (err) {
         console.error('Error processing OT send-changes:', err);

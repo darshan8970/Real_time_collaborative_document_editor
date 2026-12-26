@@ -107,20 +107,121 @@ export default function EditorPage() {
   // bufferDeltaRef: local operations typed while waiting for inflightDeltaRef to be acknowledged
   const inflightDeltaRef = useRef(null);
   const bufferDeltaRef = useRef(null);
+  const pendingCursorRef = useRef(null);
+  const ackWatchdogRef = useRef(null);
+  const remoteCursorsRef = useRef(new Map()); // socketId -> { user, range }
+
+  // Exact caret index right after a Quill delta is applied
+  const getCursorAfterDelta = (ops) => {
+    let pos = 0;
+    if (!Array.isArray(ops)) return { index: 0, length: 0 };
+    for (const op of ops) {
+      if (typeof op.retain === 'number') pos += op.retain;
+      else if (typeof op.insert === 'string') pos += op.insert.length;
+      else if (op.insert) pos += 1;
+    }
+    return { index: pos, length: 0 };
+  };
 
   useEffect(() => {
     if (!documentId) return;
 
-    // Connect Socket.IO client (uses custom backend URL in decoupled setups, or current host in unified deployments)
+    // Connect Socket.IO client (uses WebSocket first for lowest word-by-word latency, polling fallback)
     const serverUrl = import.meta.env.VITE_SERVER_URL || window.location.origin;
     const socket = io(serverUrl, {
-      transports: ['polling', 'websocket'],
+      transports: ['websocket', 'polling'],
       withCredentials: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
-      reconnectionDelay: 1000,
+      reconnectionDelay: 500,
     });
     socketRef.current = socket;
+
+    // Helper: position/create/update a remote collaborator's cursor caret with pixel accuracy
+    const renderRemoteCursor = (socketId, cursorUser, range) => {
+      const quill = quillRef.current;
+      const containerEl = editorContainerRef.current;
+      if (!quill || !containerEl || !socketId || !range || socketId === socket.id) return;
+
+      remoteCursorsRef.current.set(socketId, { user: cursorUser, range });
+
+      try {
+        const maxIndex = Math.max(0, quill.getLength() - 1);
+        const safeIndex = Math.min(Math.max(0, range.index || 0), maxIndex);
+        const bounds = quill.getBounds(safeIndex, 0);
+        if (!bounds) return;
+
+        const userName = cursorUser?.name || 'Collaborator';
+        const userColor = cursorUser?.avatarColor || '#60A5FA';
+        let cursorEl = document.getElementById(`custom-cursor-${socketId}`);
+
+        if (!cursorEl) {
+          cursorEl = document.createElement('div');
+          cursorEl.id = `custom-cursor-${socketId}`;
+          cursorEl.className = 'custom-cursor-overlay';
+
+          const caret = document.createElement('div');
+          caret.className = 'custom-cursor-caret';
+          caret.style.backgroundColor = userColor;
+          caret.style.height = `${bounds.height || 22}px`;
+
+          const flag = document.createElement('div');
+          flag.className = 'custom-cursor-flag';
+          flag.style.backgroundColor = userColor;
+          flag.innerText = userName;
+
+          cursorEl.appendChild(caret);
+          cursorEl.appendChild(flag);
+
+          containerEl.appendChild(cursorEl);
+        } else {
+          const caret = cursorEl.querySelector('.custom-cursor-caret');
+          if (caret) {
+            caret.style.backgroundColor = userColor;
+            caret.style.height = `${bounds.height || 22}px`;
+          }
+          const flag = cursorEl.querySelector('.custom-cursor-flag');
+          if (flag) {
+            flag.style.backgroundColor = userColor;
+            flag.innerText = userName;
+          }
+        }
+
+        cursorEl.style.left = `${bounds.left}px`;
+        cursorEl.style.top = `${bounds.top}px`;
+      } catch (err) {
+        console.warn('Error updating live cursor overlay:', err);
+      }
+    };
+
+    const repositionAllRemoteCursors = () => {
+      remoteCursorsRef.current.forEach((entry, sId) => {
+        renderRemoteCursor(sId, entry.user, entry.range);
+      });
+    };
+
+    // Helper: flush next buffered delta with safety watchdog so sync never stalls
+    const scheduleAckWatchdog = () => {
+      if (ackWatchdogRef.current) clearTimeout(ackWatchdogRef.current);
+      ackWatchdogRef.current = setTimeout(() => {
+        if (bufferDeltaRef.current !== null) {
+          const nextDelta = bufferDeltaRef.current;
+          const nextCursor = pendingCursorRef.current;
+          inflightDeltaRef.current = nextDelta;
+          bufferDeltaRef.current = null;
+          pendingCursorRef.current = null;
+          socket.emit('send-changes', {
+            documentId,
+            delta: nextDelta.ops,
+            version: versionRef.current,
+            cursor: nextCursor,
+          });
+          scheduleAckWatchdog();
+        } else {
+          inflightDeltaRef.current = null;
+        }
+      }, 1500);
+    };
 
     // Initialize Quill editor instance safely (prevent duplicate toolbar on React StrictMode re-mount)
     if (editorContainerRef.current && !quillRef.current) {
@@ -197,45 +298,50 @@ export default function EditorPage() {
         setSaveStatus('Saving...');
 
         const localDelta = new Delta(delta.ops);
+        // Compute exact caret right after the typed character(s) — never lags behind fast typing
+        const exactCursor = getCursorAfterDelta(localDelta.ops);
 
         if (inflightDeltaRef.current === null) {
-          // No edit currently in-flight to server -> send immediately
+          // No edit currently in-flight to server -> send immediately with exact caret position
           inflightDeltaRef.current = localDelta;
           socket.emit('send-changes', {
             documentId,
             delta: localDelta.ops,
             version: versionRef.current,
+            cursor: exactCursor,
           });
+          scheduleAckWatchdog();
         } else {
-          // An operation is already in-flight. Buffer subsequent edits without sending stale versions
+          // Buffer subsequent edits while waiting for ACK, keeping latest exact caret
           if (bufferDeltaRef.current === null) {
             bufferDeltaRef.current = localDelta;
           } else {
             bufferDeltaRef.current = bufferDeltaRef.current.compose(localDelta);
           }
+          pendingCursorRef.current = exactCursor;
         }
 
-        // Broadcast updated cursor position while typing
-        const sel = quill.getSelection();
-        if (sel) {
-          socket.emit('cursor-move', {
-            documentId,
-            range: sel,
-            user: userRef.current,
-          });
-        }
+        // Shift other collaborators' cursor overlays immediately so they stay aligned locally
+        remoteCursorsRef.current.forEach((entry, sId) => {
+          const shiftedIndex = localDelta.transformPosition(entry.range.index);
+          renderRemoteCursor(sId, entry.user, { index: shiftedIndex, length: 0 });
+        });
       });
 
-      // Listen for cursor movement by user locally
+      // Listen for cursor movement by user locally (clicking / arrow keys)
       quill.on('selection-change', (range, oldRange, source) => {
         if (range) {
           socket.emit('cursor-move', {
             documentId,
-            range,
+            range: { index: range.index, length: 0 },
             user: userRef.current,
           });
         }
       });
+
+      // Keep collaborator cursors aligned when scrolling inside the editor
+      quill.root.addEventListener('scroll', repositionAllRemoteCursors);
+      window.addEventListener('resize', repositionAllRemoteCursors);
     }
 
     // Join (and automatically re-join on reconnect) so socket is always in the room
@@ -291,6 +397,10 @@ export default function EditorPage() {
 
     // Socket Event: Server OT Acknowledge for local edit
     socket.on('change-ack', ({ newVersion }) => {
+      if (ackWatchdogRef.current) {
+        clearTimeout(ackWatchdogRef.current);
+        ackWatchdogRef.current = null;
+      }
       versionRef.current = newVersion;
       setDocVersion(newVersion);
       inflightDeltaRef.current = null;
@@ -298,19 +408,23 @@ export default function EditorPage() {
       // If edits occurred while waiting for ack, dispatch the combined buffer immediately
       if (bufferDeltaRef.current !== null) {
         inflightDeltaRef.current = bufferDeltaRef.current;
+        const nextCursor = pendingCursorRef.current;
         bufferDeltaRef.current = null;
+        pendingCursorRef.current = null;
         socket.emit('send-changes', {
           documentId,
           delta: inflightDeltaRef.current.ops,
           version: versionRef.current,
+          cursor: nextCursor,
         });
+        scheduleAckWatchdog();
       } else {
         setSaveStatus('Saved to Cloud');
       }
     });
 
     // Socket Event: Receive transformed deltas from collaborators
-    socket.on('receive-changes', ({ delta, version, user: senderUser }) => {
+    socket.on('receive-changes', ({ delta, version, user: senderUser, socketId: senderSocketId, cursor: senderCursor }) => {
       if (!quillRef.current || !delta) return;
 
       const deltaOps = Array.isArray(delta) ? delta : delta.ops || [];
@@ -345,6 +459,20 @@ export default function EditorPage() {
         quillRef.current.updateContents(remoteDelta, 'silent');
       }
 
+      // Snap sender's live cursor EXACTLY next to the character just typed!
+      if (senderSocketId && senderSocketId !== socket.id) {
+        const exactEnd = getCursorAfterDelta(remoteDelta.ops);
+        renderRemoteCursor(senderSocketId, senderUser, exactEnd.index > 0 || !senderCursor ? exactEnd : senderCursor);
+      }
+
+      // Reposition all other remote cursors after text shift
+      remoteCursorsRef.current.forEach((entry, sId) => {
+        if (sId !== senderSocketId) {
+          const shifted = remoteDelta.transformPosition(entry.range.index);
+          renderRemoteCursor(sId, entry.user, { index: shifted, length: 0 });
+        }
+      });
+
       if (inflightDeltaRef.current === null && bufferDeltaRef.current === null) {
         setSaveStatus('Saved to Cloud');
       }
@@ -357,64 +485,12 @@ export default function EditorPage() {
 
     // Socket Event: Live Cursor position updates from collaborators
     socket.on('cursor-update', ({ socketId, user: cursorUser, range }) => {
-      if (!quillRef.current || !editorContainerRef.current || !socketId || !range) return;
-      // Never render our own cursor overlay
-      if (socketId === socket.id) return;
-
-      try {
-        const maxIndex = Math.max(0, quillRef.current.getLength() - 1);
-        const safeIndex = Math.min(Math.max(0, range.index || 0), maxIndex);
-        const safeLength = Math.min(Math.max(0, range.length || 0), maxIndex - safeIndex);
-        const bounds = quillRef.current.getBounds(safeIndex, safeLength);
-        if (!bounds) return;
-
-        const userName = cursorUser?.name || 'Collaborator';
-        const userColor = cursorUser?.avatarColor || '#60A5FA';
-        const containerEl = editorContainerRef.current;
-        let cursorEl = document.getElementById(`custom-cursor-${socketId}`);
-
-        if (!cursorEl) {
-          cursorEl = document.createElement('div');
-          cursorEl.id = `custom-cursor-${socketId}`;
-          cursorEl.className = 'custom-cursor-overlay';
-
-          const caret = document.createElement('div');
-          caret.className = 'custom-cursor-caret';
-          caret.style.backgroundColor = userColor;
-          caret.style.height = `${bounds.height || 22}px`;
-
-          const flag = document.createElement('div');
-          flag.className = 'custom-cursor-flag';
-          flag.style.backgroundColor = userColor;
-          flag.innerText = userName;
-
-          cursorEl.appendChild(caret);
-          cursorEl.appendChild(flag);
-
-          containerEl.appendChild(cursorEl);
-        } else {
-          const caret = cursorEl.querySelector('.custom-cursor-caret');
-          if (caret) {
-            caret.style.backgroundColor = userColor;
-            caret.style.height = `${bounds.height || 22}px`;
-          }
-          const flag = cursorEl.querySelector('.custom-cursor-flag');
-          if (flag) {
-            flag.style.backgroundColor = userColor;
-            flag.innerText = userName;
-          }
-        }
-
-        // Exact 1:1 pixel alignment on text caret (bounds includes editor padding)
-        cursorEl.style.left = `${bounds.left}px`;
-        cursorEl.style.top = `${bounds.top}px`;
-      } catch (err) {
-        console.warn('Error updating live cursor overlay:', err);
-      }
+      renderRemoteCursor(socketId, cursorUser, range);
     });
 
     // Socket Event: User disconnect cleanup cursor
     socket.on('user-left', ({ socketId }) => {
+      remoteCursorsRef.current.delete(socketId);
       const cursorEl = document.getElementById(`custom-cursor-${socketId}`);
       if (cursorEl) {
         cursorEl.remove();
@@ -426,6 +502,9 @@ export default function EditorPage() {
     });
 
     return () => {
+      if (ackWatchdogRef.current) clearTimeout(ackWatchdogRef.current);
+      window.removeEventListener('resize', repositionAllRemoteCursors);
+      remoteCursorsRef.current.clear();
       socket.disconnect();
       if (editorContainerRef.current) {
         const parent = editorContainerRef.current.parentElement;

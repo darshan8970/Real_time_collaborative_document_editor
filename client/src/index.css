@@ -392,9 +392,10 @@
   position: absolute;
   pointer-events: none;
   z-index: 25;
-  transition: left 0.08s ease-out, top 0.08s ease-out;
+  transition: left 0.03s linear, top 0.03s linear;
   display: flex;
   flex-direction: column;
+  will-change: left, top;
 }
 
 .custom-cursor-caret {
